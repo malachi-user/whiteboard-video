@@ -1,0 +1,9 @@
+{
+  "name": "motion-forge-studio",
+  "private": true,
+  "type": "module",
+  "description": "Motion Forge studio: films written in pure JavaScript (Canvas 2D / WebGL + WebAudio), rendered to MP4.",
+  "scripts": { "render": "node render.mjs" },
+  "dependencies": { "puppeteer-core": "^25" },
+  "engines": { "node": ">=22" }
+}

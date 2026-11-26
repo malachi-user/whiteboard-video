@@ -1,0 +1,7 @@
+node_modules/
+studio/out/*
+!studio/out/.gitkeep
+studio/audio/
+studio/assets/cut/*
+!studio/assets/cut/.gitkeep
+.DS_Store

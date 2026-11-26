@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="he">
+<head>
+  <meta charset="utf-8">
+  <title>Motion Forge · whiteboard demo</title>
+</head>
+<body>
+<script src="../engine/fonts-data.js"></script>
+<script src="lib/wb-fonts.js"></script>
+<script src="lib/wb-hand.js"></script>
+<script src="../engine/motion.js"></script>
+<script src="../engine/shapes.js"></script>
+<script src="../engine/text.js"></script>
+<script src="../engine/fx.js"></script>
+<script src="../engine/camera.js"></script>
+<script src="../engine/gl.js"></script>
+<script src="../engine/audio.js"></script>
+<script src="../engine/runtime.js"></script>
+<script>
+'use strict';
+// ---------------------------------------------------------------------------
+// THESIS: Whiteboard demo: a hand draws and writes the story "chaos -> smart business".
+// A: title + phone flooded with messages · B: 3-step flow (lead, bot answers, you close)
+// C: "less chaos. more business." + rising chart + brand. No voiceover.
+// ---------------------------------------------------------------------------
+const W = 1080, H = 1920;
+const INK = '#1f2633', BLUE = '#2f6bff', ORANGE = '#ff8a1f', RED = '#e5484d', GREEN = '#1f9d63';
+const HEAD = 'Gveret Levin', SANS = 'Playpen Sans Hebrew';
+
+// ---- helpers -----------------------------------------------------------------
+function rough(paths, amp = 2.6, seed = 1) {
+  const arr = Array.isArray(paths) ? paths : [paths];
+  return arr.map((p, k) => {
+    const n = Math.max(8, Math.round(P.length(p) / 9));
+    const r = P.resample(p, n);
+    return { closed: r.closed, pts: r.pts.map(([x, y]) => [x + noise2(x * .011, y * .011, seed + k * 7) * amp, y + noise2(x * .011 + 40, y * .011 + 40, seed + k * 7) * amp]) };
+  });
+}
+const svg = (d, cx, cy, s) => P.svg(d, { x: cx - 12 * s, y: cy - 12 * s, scale: s });
+
+const ACTS = []; let cur = .6;
+function path(o) { o.kind = 'path'; o.t0 = cur; o.t1 = cur + o.dur; cur = o.t1 + (o.gap ?? .22); o.paths = rough(o.paths, o.amp ?? 2.6, ACTS.length * 13 + 3); ACTS.push(o); return o; }
+function text(o) { o.kind = 'text'; o.t0 = cur; o.t1 = cur + o.dur; cur = o.t1 + (o.gap ?? .25); ACTS.push(o); return o; }
+const PANS = [];
+function pan(y) { const a = cur + .25; PANS.push([a, a + 1.1, y]); cur = a + 1.35; }
+function camY(t) { let y = 0; for (const [a, b, to] of PANS) y = lerp(y, to, smoothstep(a, b, t)); return y; }
+
+// ---- SECTION A: the chaos ----------------------------------------------------
+text({ str: 'עסק חכם', x: 540, y: 420, size: 230, family: HEAD, color: INK, dur: 1.5 });
+path({ paths: P.catmull([[820, 548], [640, 572], [430, 566], [250, 540]]), color: ORANGE, width: 13, dur: .5 });
+text({ str: 'ככה נראה יום בלי מערכת', x: 540, y: 700, size: 92, family: HEAD, color: INK, dur: 1.7 });
+const phone = P.rect(385, 860, 310, 520, 44);
+path({ paths: [phone, P.line(510, 892, 570, 892)], color: INK, width: 10, dur: 1.0, fill: '#ffffff', fillIdx: [0] });
+path({ paths: [P.rect(415, 930, 190, 74, 26), P.rect(475, 1030, 190, 74, 26), P.rect(415, 1130, 210, 74, 26), P.rect(475, 1230, 160, 74, 26)],
+  color: BLUE, width: 7, dur: 1.3, fill: '#d9e6ff', fillIdx: [0, 2] });
+path({ paths: [P.circle(690, 864, 38)], color: RED, width: 8, dur: .35, fill: RED, fillIdx: [0] });
+const bang = (x, y, r = 0) => [P.transform(P.line(0, -40, 0, 20), { x, y, rot: r }), P.transform(P.circle(0, 46, 6, 16), { x, y, rot: r })];
+path({ paths: [...bang(285, 930, -.25), ...bang(810, 1030, .2), ...bang(270, 1250, -.15), ...bang(820, 1300, .25)], color: RED, width: 10, dur: 1.0 });
+path({ paths: [P.arc(540, 1120, 330, Math.PI * .86, Math.PI * 1.14, 24), P.arc(540, 1120, 375, Math.PI * .88, Math.PI * 1.12, 24),
+  P.arc(540, 1120, 330, -Math.PI * .14, Math.PI * .14, 24), P.arc(540, 1120, 375, -Math.PI * .12, Math.PI * .12, 24)], color: '#8a93a6', width: 7, dur: .7 });
+text({ str: 'ים של הודעות...', x: 540, y: 1490, size: 120, family: HEAD, color: RED, dur: 1.3 });
+pan(1640);
+
+// ---- SECTION B: the flow -----------------------------------------------------
+text({ str: 'עם עסק חכם:', x: 540, y: 1970, size: 150, family: HEAD, color: BLUE, dur: 1.3 });
+const ROWS = [
+  { y: 2280, icon: 'M3 3 H21 V17 H10 L4 22 V17 H3Z', s: 6.5, str: 'ליד נכנס', fill: '#d9e6ff', col: BLUE },
+  { y: 2660, icon: 'M14 2 L4 14 H11 L9 22 21 9 H13Z', s: 6.8, str: 'הבוט עונה מיד', fill: '#ffe6cc', col: ORANGE },
+  { y: 3040, icon: 'M4 12 L10 18 21 5', s: 7, str: 'אתה סוגר עסקה', fill: '#d8f3e5', col: GREEN },
+];
+ROWS.forEach((r, i) => {
+  path({ paths: [P.circle(845, r.y, 112)], color: r.col, width: 10, dur: .6, fill: r.fill, fillIdx: [0], gap: .12 });
+  path({ paths: svg(r.icon, 845, r.y, r.s), color: INK, width: 9, dur: .7, gap: .2 });
+  text({ str: r.str, x: 690, y: r.y, size: 96, family: HEAD, color: INK, align: 'right', dur: 1.15 });
+  if (i < ROWS.length - 1) path({ paths: P.arrow(845, r.y + 132, 845, r.y + 248, { head: 26 }), color: ORANGE, width: 9, dur: .45 });
+});
+pan(3240);
+
+// ---- SECTION C: the payoff ---------------------------------------------------
+text({ str: 'פחות כאוס.', x: 540, y: 3680, size: 180, family: HEAD, color: INK, dur: 1.3 });
+path({ paths: P.line(840, 3930, 240, 3924), color: 'rgba(255,214,61,.75)', width: 96, dur: .55, amp: 4, cap: 'butt' });
+text({ str: 'יותר עסק.', x: 540, y: 3915, size: 180, family: HEAD, color: BLUE, dur: 1.2 });
+path({ paths: [P.polyline([[300, 4130], [300, 4470], [790, 4470]])], color: INK, width: 9, dur: .6, gap: .1 });
+path({ paths: [P.polyline([[330, 4420], [450, 4320], [560, 4370], [740, 4180]]), P.polyline([[690, 4180], [742, 4176], [738, 4230]])], color: GREEN, width: 12, dur: .9 });
+text({ str: 'עסק חכם · אוטומציה לעסקים', x: 540, y: 4640, size: 52, family: SANS, weight: 500, color: '#5b6478', dur: 1.4 });
+const END_DRAW = cur;
+const DURATION = Math.round((END_DRAW + 2.0) * 30) / 30;
+
+// ---- per-action geometry caches ----------------------------------------------
+function prepPath(a) {
+  a.lens = a.paths.map(p => P.length(p)); a.total = a.lens.reduce((s, v) => s + v, 0);
+}
+function prepText(c, a) {
+  a.L = T.layout(c, a.str, { x: a.x, y: a.y, size: a.size, family: a.family, weight: a.weight || 400, align: a.align || 'center' });
+  const lines = {};
+  for (const g of a.L.glyphs) {
+    const l = lines[g.line] ||= { min: 1e9, max: -1e9, top: 1e9, bot: -1e9 };
+    l.min = Math.min(l.min, g.x); l.max = Math.max(l.max, g.x + g.w); l.top = Math.min(l.top, g.y); l.bot = Math.max(l.bot, g.y + g.h);
+  }
+  a.lines = lines;
+  // writing order: line by line; right-to-left for Hebrew/Arabic, left-to-right otherwise (override with dir: 'rtl'|'ltr')
+  a.rtl = a.dir ? a.dir === 'rtl' : /[\u0590-\u08FF]/.test(a.str);
+  a.order = [...a.L.glyphs].sort((p, q) => p.line - q.line || (a.rtl ? q.x - p.x : p.x - q.x));
+  a.wts = a.order.map(g => g.ch === ' ' ? g.w * .9 : g.w); a.total = a.wts.reduce((s, v) => s + v, 0);
+}
+function textState(a, p) {
+  let u = p * a.total, k = 0;
+  while (k < a.order.length - 1 && u > a.wts[k]) { u -= a.wts[k]; k++; }
+  const g = a.order[k], f = clamp(u / a.wts[k]);
+  return { g, line: g.line, sx: a.rtl ? g.x + g.w * (1 - f) : g.x + g.w * f };
+}
+function pathPen(a, p) {
+  let u = p * a.total, k = 0;
+  while (k < a.paths.length - 1 && u > a.lens[k]) { u -= a.lens[k]; k++; }
+  const q = P.at(a.paths[k], clamp(u / a.lens[k])); return [q.x, q.y];
+}
+function penOf(a, t) {
+  const p = prog(t, a.t0, a.t1);
+  if (a.kind === 'path') return pathPen(a, p);
+  const s = textState(a, p), h = a.size;
+  return [s.sx, s.g.cy + Math.sin(t * 31) * h * .17 + Math.sin(t * 11.3) * h * .07];
+}
+
+// ---- drawing actions ---------------------------------------------------------
+function drawAct(c, a, t) {
+  if (t < a.t0) return;
+  const p = prog(t, a.t0, a.t1);
+  if (a.kind === 'path') {
+    if (a.fill) {
+      const fa = prog(t, a.t1, a.t1 + .4);
+      if (fa > 0) { c.save(); c.globalAlpha = fa; for (const i of a.fillIdx) P.fill(c, a.paths[i], a.fill); c.restore(); }
+    }
+    let u = p * a.total;
+    for (let k = 0; k < a.paths.length && u > 0; k++) {
+      const f = clamp(u / a.lens[k]); u -= a.lens[k];
+      P.stroke(c, f >= 1 ? a.paths[k] : P.trim(a.paths[k], 0, f), { color: a.color, width: a.width, cap: a.cap || 'round' });
+    }
+    return;
+  }
+  c.save(); c.beginPath();
+  const s = p >= 1 ? null : textState(a, p), pad = a.size * .55;
+  for (const li in a.lines) {
+    const l = a.lines[li], n = +li;
+    if (s && n > s.line) continue;
+    const cut = s && n === s.line;
+    const x0 = a.rtl ? (cut ? s.sx : l.min - pad) : l.min - pad, x1 = a.rtl ? l.max + pad : (cut ? s.sx : l.max + pad);
+    c.rect(x0, l.top - pad, x1 - x0, l.bot - l.top + pad * 2);
+  }
+  c.clip();
+  T.draw(c, a.L, () => ({}), { color: a.color });
+  c.restore();
+}
+
+// ---- the hand ----------------------------------------------------------------
+// Photo-real hand made in Codex image_gen (magenta key -> RGBA, see assets/hand/pack_hand.py).
+// The image is anchored at the marker tip (WB_HAND_META.tip) so the tip rides on the pen point.
+const HAND_S = .74;
+let handImg = null;
+function drawHand(c, x, y, lift, ang) {
+  if (!handImg) return;
+  const M = WB_HAND_META, s = HAND_S * (1 + lift * .05);
+  const put = () => { c.rotate(ang); c.scale(s, s); c.drawImage(handImg, -M.tip[0], -M.tip[1]); };
+  // soft contact shadow: grows and drifts as the hand lifts off the board
+  c.save(); c.translate(x + 18 + lift * 46, y + 26 + lift * 56);
+  c.filter = `brightness(0) blur(${(9 + lift * 10) * MF.S}px)`; c.globalAlpha = .2 - lift * .06; put(); c.restore();
+  c.save(); c.translate(x, y); put(); c.restore();
+}
+function handAt(t) {
+  const cy = camY(t), off = [1500, cy + 2300];
+  let prev = null, next = null;
+  for (const a of ACTS) {
+    if (t >= a.t0 && t <= a.t1) return { p: penOf(a, t), lift: 0 };
+    if (a.t1 < t) prev = a; else if (!next) next = a;
+  }
+  const from = prev ? penOf(prev, prev.t1) : off, to = next ? penOf(next, next.t0) : off;
+  const ta = prev ? prev.t1 : 0, tb = next ? next.t0 : ta + 1.2;
+  const q = clamp(invLerp(ta, tb, t));
+  if (!prev || !next || tb - ta > .9) {
+    // leave the board (pans, start, end), then come back
+    if (!next) return { p: [lerp(from[0], off[0], smoothstep(0, 1, q)), lerp(from[1], off[1], smoothstep(0, 1, q))], lift: 1 };
+    if (!prev) return { p: [lerp(off[0], to[0], smoothstep(0, 1, q)), lerp(off[1], to[1], smoothstep(0, 1, q))], lift: 1 - smoothstep(.85, 1, q) };
+    const out = q < .5, e = smoothstep(0, 1, out ? q * 2 : q * 2 - 1);
+    const p = out ? [lerp(from[0], off[0], e), lerp(from[1], off[1], e)] : [lerp(off[0], to[0], e), lerp(off[1], to[1], e)];
+    return { p, lift: 1 };
+  }
+  const e = smoothstep(0, 1, q);
+  return { p: [lerp(from[0], to[0], e), lerp(from[1], to[1], e) - Math.sin(q * Math.PI) * 30], lift: Math.sin(q * Math.PI) };
+}
+
+// ---- board -------------------------------------------------------------------
+let board;
+film({
+  title: 'whiteboard demo', size: [W, H], fps: 30, dur: DURATION, bg: '#f7f6f2',
+  fonts: ['Gveret Levin', 'Playpen Sans Hebrew'],
+  audio: { music: .35, sfx: .8, reverb: .12 },
+  holds: [[END_DRAW + 1.2, DURATION]],
+  async setup() {
+    ACTS.forEach(a => a.kind === 'path' && prepPath(a));
+    handImg = new Image(); handImg.src = WB_HAND; await handImg.decode();
+    board = layer(c => {
+      c.fillStyle = '#f7f6f2'; c.fillRect(0, 0, W, H);
+      const r = rng(5);
+      for (let i = 0; i < 9000; i++) { c.fillStyle = `rgba(80,80,90,${r() * .045})`; c.fillRect(r() * W, r() * H, 1.6, 1.6); }
+      const g = c.createRadialGradient(W / 2, H / 2, H * .3, W / 2, H / 2, H * .75);
+      g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(60,55,40,.10)'); c.fillStyle = g; c.fillRect(0, 0, W, H);
+    });
+  },
+  draw(c, t) {
+    drawLayer(c, board);
+    for (const a of ACTS) if (a.kind === 'text' && !a.L) prepText(c, a);
+    const cy = camY(t);
+    c.save(); c.translate(0, -cy);
+    for (const a of ACTS) drawAct(c, a, t);
+    const h = handAt(t);
+    const ang = (h.p[0] - 540) / 1080 * .14 + wiggle(t, .6, .025, 9);
+    drawHand(c, h.p[0], h.p[1], h.lift, ang);
+    c.restore();
+  },
+  score(A) {
+    A.groove('lofi', 0, DURATION, { bpm: 84, chords: 'Fmaj7 Em7 Dm7 Cmaj7', energy: .45 });
+    const r = rng(21);
+    for (const a of ACTS) {
+      for (let k = a.t0; k < a.t1; k += .075 + r() * .03)
+        A.noise(k, .05 + r() * .03, { gain: .03 + r() * .025, type: 'bandpass', f: 2600 + r() * 1800, q: 1.4, out: A.sfx });
+    }
+    for (const [a] of PANS) A.whoosh(a + .2, .7, .18);
+    A.chime(END_DRAW + .2, .22);
+  },
+});
+</script>
+</body>
+</html>
