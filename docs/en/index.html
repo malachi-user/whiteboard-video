@@ -370,6 +370,21 @@ main,header,footer{position:relative;z-index:1}
 .credits-brand{display:inline-flex;align-items:center;gap:10px}
 .credits-brand img{width:28px;height:28px}
 @media (max-width:960px){.esek-core{grid-template-columns:minmax(0,1fr)}.esek-logo{max-width:420px}}
+.comm-core{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);align-items:center;gap:clamp(28px,5vw,64px);padding:clamp(28px,5vw,64px)}
+.comm-copy .tag{display:inline-block;font-family:var(--note);font-size:28px;font-weight:700;color:#15803D;transform:rotate(-3deg);margin-bottom:10px}
+.comm-copy .lede{margin-top:34px}
+.comm-links{display:grid;gap:14px}
+.comm-link{display:flex;align-items:flex-start;gap:16px;padding:20px 22px;border-radius:var(--r-core);background:#fff;box-shadow:inset 0 0 0 1px var(--line);color:var(--ink);text-decoration:none;transition:transform .25s cubic-bezier(.2,.8,.2,1),box-shadow .25s}
+.comm-link:hover{transform:translateY(-2px);box-shadow:inset 0 0 0 1.5px rgba(15,23,42,.18),0 14px 28px -20px rgba(15,23,42,.45)}
+.comm-link:focus-visible{outline:3px solid #14B8A6;outline-offset:3px}
+.comm-link .ci{flex:none;width:46px;height:46px;border-radius:50%;display:grid;place-items:center}
+.comm-link .ci svg{width:22px;height:22px}
+.comm-link.wa .ci{background:#25D366;color:#fff}
+.comm-link.site .ci{background:rgba(20,184,166,.12);color:#0F766E}
+.comm-link b{display:block;font-weight:600;font-size:18px;line-height:1.35}
+.comm-link .d{display:block;margin-top:4px;color:var(--ink-2);font-size:15px;line-height:1.55}
+@media (max-width:960px){.comm-core{grid-template-columns:minmax(0,1fr)}}
+@media (prefers-reduced-motion:reduce){.comm-link{transition:none}.comm-link:hover{transform:none}}
 
 /* ---------- responsive ---------- */
 @media (max-width:1100px){
@@ -450,6 +465,7 @@ main,header,footer{position:relative;z-index:1}
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5 10 17 19 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
     <symbol id="i-wa" viewBox="0 0 24 24"><path fill="currentColor" d="M17.47 14.38c-.3-.15-1.75-.86-2.02-.96-.27-.1-.47-.15-.67.15-.2.3-.77.96-.94 1.16-.17.2-.35.22-.64.07-.3-.15-1.25-.46-2.38-1.47-.88-.78-1.47-1.75-1.64-2.05-.17-.3-.02-.46.13-.6.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48 0 1.46 1.07 2.88 1.21 3.07.15.2 2.1 3.2 5.08 4.49.71.31 1.26.49 1.7.63.71.23 1.36.2 1.87.12.57-.09 1.75-.72 2-1.41.25-.7.25-1.29.17-1.41-.07-.13-.27-.2-.57-.35M12.05 21.5h-.01a9.45 9.45 0 0 1-4.82-1.32l-.35-.2-3.58.93.96-3.49-.23-.36a9.43 9.43 0 0 1-1.45-5.03c0-5.22 4.25-9.47 9.48-9.47 2.53 0 4.91.99 6.7 2.78a9.4 9.4 0 0 1 2.77 6.7c0 5.23-4.25 9.47-9.47 9.47m8.06-17.53A11.33 11.33 0 0 0 12.05.63C5.77.63.66 5.74.66 12.02c0 2 .52 3.96 1.52 5.69L.57 23.6l6.04-1.58a11.38 11.38 0 0 0 5.44 1.38h.01c6.28 0 11.39-5.11 11.39-11.39 0-3.04-1.18-5.9-3.34-8.05"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></g></symbol>
     <symbol id="i-tick" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="m8 12.4 2.8 2.8L16.4 9"/></g></symbol>
   </defs>
 </svg>
@@ -888,6 +904,25 @@ main,header,footer{position:relative;z-index:1}
         <summary>Which agents can run it?<span class="pm" aria-hidden="true"><svg><use href="#i-plus"/></svg></span></summary>
         <div class="a"><p>Claude Code and Codex. Clone into <code>~/.claude/skills</code> or <code>~/.codex/skills</code> and ask for a video. The engine is plain Node, so you can also run <code>render.mjs</code> yourself.</p></div>
       </details>
+    </div>
+  </div>
+</section>
+
+<!-- ============ COMMUNITY: BONIM BEBINA ============ -->
+<section class="section" id="community" style="padding-top:clamp(40px,5vw,72px)">
+  <div class="wrap">
+    <div class="shell reveal">
+      <div class="core comm-core">
+        <div class="comm-copy">
+          <span class="tag">Our community</span>
+          <h2 class="h2">Bonim <span class="hl">BeBina.<svg class="u draw" viewBox="0 0 300 20" preserveAspectRatio="none" aria-hidden="true" style="--d:.8s;--delay:.25s"><path pathLength="1" d="M4 12c80-7 180-8 292-3" stroke="#25D366" stroke-width="6"/></svg></span></h2>
+          <p class="lede">"Building with AI": the עסק חכם WhatsApp community for building websites, apps and automations with AI (in Hebrew). Members share skills like this one, guides, new tools and real projects, and ask when they get stuck. Joining is free.</p>
+        </div>
+        <div class="comm-links">
+          <a class="comm-link wa" href="https://chat.whatsapp.com/FSlUqgKeBHTAup4jabhl4g" target="_blank" rel="noopener"><span class="ci"><svg aria-hidden="true"><use href="#i-wa"/></svg></span><span><b>Join the WhatsApp group</b><span class="d">Updates, tips and Q&amp;A with other people building with AI.</span></span></a>
+          <a class="comm-link site" href="https://bonim.esekchacham.co.il/?utm_source=whiteboard-video-en&amp;utm_medium=referral" target="_blank" rel="noopener"><span class="ci"><svg aria-hidden="true"><use href="#i-globe"/></svg></span><span><b>Visit the Bonim BeBina site</b><span class="d">Every post from the group in one place, sorted by topic so you can come back and search.</span></span></a>
+        </div>
+      </div>
     </div>
   </div>
 </section>

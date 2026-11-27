@@ -119,6 +119,14 @@ docs/                    the landing page (GitHub Pages)
 
 The skill tells the agent to quote these costs and wait for your approval before calling any paid API.
 
+## Community: בונים בבינה (Bonim BeBina)
+
+**Bonim BeBina ("Building with AI")** is the עסק חכם WhatsApp community for building websites, apps and automations with AI (in Hebrew).
+Members share skills like this one, guides, new tools and real projects, and ask when they get stuck.
+The community site collects every post from the group, sorted by topic, so you can come back and search.
+
+[**Join the WhatsApp group**](https://chat.whatsapp.com/FSlUqgKeBHTAup4jabhl4g) &nbsp;·&nbsp; [**bonim.esekchacham.co.il**](https://bonim.esekchacham.co.il/?utm_source=github&utm_medium=readme)
+
 ## Want a video like this for your business?
 
 **עסק חכם (Esek Chacham, "Smart Business")** turns businesses into smart systems: less overload, more control, more growth.
