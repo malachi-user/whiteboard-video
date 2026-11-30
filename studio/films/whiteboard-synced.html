@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="he">
+<head>
+  <meta charset="utf-8">
+  <title>whiteboard-video · synced template</title>
+</head>
+<body>
+<script src="../engine/fonts-data.js"></script>
+<script src="lib/wb-fonts.js"></script>
+<script src="lib/wb-hand.js"></script>
+<script src="lib/wb-char-owner-stressed.js"></script>
+<script src="lib/wb-char-owner-happy.js"></script>
+<script src="../engine/motion.js"></script>
+<script src="../engine/shapes.js"></script>
+<script src="../engine/text.js"></script>
+<script src="../engine/fx.js"></script>
+<script src="../engine/camera.js"></script>
+<script src="../engine/gl.js"></script>
+<script src="../engine/audio.js"></script>
+<script src="../engine/runtime.js"></script>
+<script>
+'use strict';
+// ---------------------------------------------------------------------------
+// THESIS: the recommended starting point (v2 engine). 4 pages: night, stressed owner -> "what if?" ->
+// calm owner -> 3 checks -> call to action held on screen.
+// v2 = the hand never lags or leads the ink:
+//  - outlines: no global fade-in; a "residue" layer (line art the pen paths miss: beard shading, small
+//    face marks) is revealed by a wider brush riding the same pen path, so nothing appears before the hand.
+//  - pen travel between strokes / sub-paths costs time by distance (JK), so the hand never teleports.
+//  - fills sweep around with the pen (pie wedge), color-edge slivers follow the coloring brush.
+//  - multi-line text: each line reveals inside its own vertical band (never uncovers the next line).
+//  - the next page starts drawing while the pan settles (no empty board).
+//  - QA hooks: window.__wbTimes (timing table for the VO), window.__wbPen, ?nohand=1 (dev/wb-sync.mjs).
+// Narration: fill VO with {"id","at","tempo"[, "gainDb"]} per phrase (valid JSON, parsed by mix-vo.mjs).
+const VO = [];
+// ---------------------------------------------------------------------------
+const W = 1080, H = 1920;
+const INK = '#1f2633', BLUE = '#2f6bff', ORANGE = '#ff8a1f', RED = '#e5484d', GREEN = '#1f9d63', GREY = '#8a93a6';
+const HEAD = 'Gveret Levin', SANS = 'Playpen Sans Hebrew', LATIN = 'Rubik';
+const CH_A = 'owner-stressed', CH_B = 'owner-happy';
+const PG = 1920;   // one board page per screen; camera pans by exactly one page
+
+// ---- helpers -----------------------------------------------------------------
+function rough(paths, amp = 2.6, seed = 1) {
+  const arr = Array.isArray(paths) ? paths : [paths];
+  return arr.map((p, k) => {
+    const n = Math.max(8, Math.round(P.length(p) / 9));
+    const r = P.resample(p, n);
+    return { closed: r.closed, pts: r.pts.map(([x, y]) => [x + noise2(x * .011, y * .011, seed + k * 7) * amp, y + noise2(x * .011 + 40, y * .011 + 40, seed + k * 7) * amp]) };
+  });
+}
+const svg = (d, cx, cy, s) => P.svg(d, { x: cx - 12 * s, y: cy - 12 * s, scale: s });
+
+const ACTS = []; let cur = .3;
+function path(o) { o.kind = 'path'; o.t0 = cur; o.t1 = cur + o.dur; cur = o.t1 + (o.gap ?? .22); o.paths = rough(o.paths, o.amp ?? 2.6, ACTS.length * 13 + 3); ACTS.push(o); return o; }
+function text(o) { o.kind = 'text'; o.t0 = cur; o.t1 = cur + o.dur; cur = o.t1 + (o.gap ?? .25); ACTS.push(o); return o; }
+const PANS = [];
+function pan(y) { const a = cur + .2; PANS.push([a, a + 1.0, y]); cur = a + .85; }   // first stroke lands as the pan settles
+function camY(t) { let y = 0; for (const [a, b, to] of PANS) y = lerp(y, to, smoothstep(a, b, t)); return y; }
+
+// ---- character acts: outline pass, then (optionally later) color pass --------------------------
+// charLine({slug,x,y,hgt,drawDur}) -> outline act; charColor(line,{colorDur}) -> scribble-color act.
+// x,y = top-centre of the figure on the board. Other acts may sit between the two passes.
+function charLine(o) {
+  const D = WB_CHARS[o.slug], sc = o.hgt / D.h;
+  const ln = { kind: 'cline', t0: cur, t1: cur + o.drawDur, D, sc, ox: o.x - D.w * sc / 2, oy: o.y };
+  cur = ln.t1 + (o.gap ?? .25); ACTS.push(ln); return ln;
+}
+function charColor(ln, o) {
+  const co = { kind: 'ccolor', t0: cur, t1: cur + o.colorDur, D: ln.D, sc: ln.sc, ox: ln.ox, oy: ln.oy, line: ln };
+  ln.color = co; cur = co.t1 + (o.gap ?? .3); ACTS.push(co); return co;
+}
+// polyline helpers on flat [x,y,...] arrays
+function polyPrep(f) { const cum = [0]; for (let i = 2; i < f.length; i += 2) cum.push(cum[cum.length - 1] + Math.hypot(f[i] - f[i - 2], f[i + 1] - f[i - 1])); return cum; }
+function polyAt(f, cum, u) {
+  let i = 1; while (i < cum.length - 1 && cum[i] < u) i++;
+  const k = cum[i] - cum[i - 1] || 1, q = clamp((u - cum[i - 1]) / k);
+  return [lerp(f[2 * i - 2], f[2 * i], q), lerp(f[2 * i - 1], f[2 * i + 1], q), i];
+}
+function polyStroke(g, f, cum, u, width) {
+  g.lineWidth = width; g.lineCap = g.lineJoin = 'round'; g.beginPath(); g.moveTo(f[0], f[1]);
+  if (f.length === 2) g.lineTo(f[0] + .1, f[1]);
+  for (let i = 1; i < cum.length; i++) {
+    if (cum[i] <= u) { g.lineTo(f[2 * i], f[2 * i + 1]); continue; }
+    const [x, y] = polyAt(f, cum, u); g.lineTo(x, y); break;
+  }
+  g.stroke();
+}
+const JUMP = 36;   // a pen lift costs as much time as 36px of line
+const JK = .6;      // pen travel between strokes costs time in proportion to the distance (no teleporting hand)
+const LINE_W = 24, RES_W = 52, MISC_K = 1.7;   // reveal brushes (character px): outline, residue, color-edge slivers
+async function prepChar(a) {
+  const D = a.D;
+  if (!D._ready) {
+    const load = async s => { const im = new Image(); im.src = s; await im.decode(); return im; };
+    D.lineImg = await load(D.line); D.miscImg = await load(D.misc);
+    for (const r of D.regions) { r.img = await load(r.src); r.cum = polyPrep(r.zig); r.len = r.cum[r.cum.length - 1]; }
+    D.st = D.strokes.map(f => ({ f, cum: polyPrep(f) }));
+    let acc = 0, pe = null;
+    for (const s of D.st) {
+      s.j = pe ? JUMP + Math.hypot(s.f[0] - pe[0], s.f[1] - pe[1]) * JK : 0;
+      s.a = acc + s.j; s.len = s.cum[s.cum.length - 1]; acc = s.a + s.len; pe = [s.f[s.f.length - 2], s.f[s.f.length - 1]];
+    }
+    D.lineLen = acc;
+    let rc = 0; D.regions.forEach((r, i) => {   // travel to the next color area: time grows with the distance
+      const nx = D.regions[i + 1], z = r.zig, d = nx ? Math.hypot(nx.zig[0] - z[z.length - 2], nx.zig[1] - z[z.length - 1]) : 0;
+      r.a = rc; rc += r.len + 90 + d * JK; r.b = rc; }); D.colorLen = rc;
+    D.off = mkCanvas(D.w, D.h); D.off2 = mkCanvas(D.w, D.h);
+    // residue = line-art the pen strokes don't cover (beard shading, small face marks). It is revealed
+    // by a wider brush that rides the same pen path, so nothing appears before the marker reaches it.
+    D.res = mkCanvas(D.w, D.h); const rg = D.res.getContext('2d'); rg.drawImage(D.lineImg, 0, 0);
+    rg.globalCompositeOperation = 'destination-out'; rg.strokeStyle = '#000';
+    for (const s of D.st) polyStroke(rg, s.f, s.cum, s.len, LINE_W);
+    D._ready = true;
+  }
+}
+// pen position in board coords
+function charPen(a, p) {
+  const D = a.D, map = (x, y) => [a.ox + x * a.sc, a.oy + y * a.sc];
+  if (a.kind === 'cline') {
+    const u = p * D.lineLen;
+    for (let i = 0; i < D.st.length; i++) {
+      const s = D.st[i];
+      if (u < s.a) { // lifting between strokes: glide from previous end to this start
+        const pv = D.st[i - 1], pf = pv.f, q = smoothstep(0, 1, invLerp(s.a - s.j, s.a, u));
+        return map(lerp(pf[pf.length - 2], s.f[0], q), lerp(pf[pf.length - 1], s.f[1], q));
+      }
+      if (u <= s.a + s.len) { const [x, y] = polyAt(s.f, s.cum, u - s.a); return map(x, y); }
+    }
+    const l = D.st[D.st.length - 1].f; return map(l[l.length - 2], l[l.length - 1]);
+  }
+  const u = p * D.colorLen;
+  for (let i = 0; i < D.regions.length; i++) {
+    const r = D.regions[i];
+    if (u <= r.a + r.len) { const [x, y] = polyAt(r.zig, r.cum, u - r.a); return map(x, y); }
+    const nx = D.regions[i + 1];
+    if (nx && u < nx.a) { // travel to the next color area
+      const q = smoothstep(0, 1, invLerp(r.a + r.len, nx.a, u)), zf = r.zig;
+      return map(lerp(zf[zf.length - 2], nx.zig[0], q), lerp(zf[zf.length - 1], nx.zig[1], q));
+    }
+  }
+  const z = D.regions[D.regions.length - 1].zig; return map(z[z.length - 2], z[z.length - 1]);
+}
+function drawChar(c, a, t) {
+  if (t < a.t0) return;
+  const D = a.D, p = prog(t, a.t0, a.t1), g = D.off.getContext('2d');
+  c.save(); c.translate(a.ox, a.oy); c.scale(a.sc, a.sc);
+  if (a.kind === 'cline') {
+    if (t >= a.t1) {                                   // finished outline waits for its color pass
+      if (!a.color || t < a.color.t0) c.drawImage(D.lineImg, 0, 0);
+      c.restore(); return;
+    }
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, D.w, D.h);
+    // only what the pen has already passed is visible (no global fade-in ahead of the hand)
+    const u = p * D.lineLen, g2 = D.off2.getContext('2d');
+    g2.setTransform(1, 0, 0, 1, 0, 0); g2.globalCompositeOperation = 'source-over'; g2.clearRect(0, 0, D.w, D.h);
+    g.strokeStyle = g2.strokeStyle = '#000';
+    for (const s of D.st) {
+      if (u <= s.a) break; const v = Math.min(u - s.a, s.len);
+      polyStroke(g, s.f, s.cum, v, LINE_W); polyStroke(g2, s.f, s.cum, v, RES_W);
+    }
+    g.globalCompositeOperation = 'source-in'; g.drawImage(D.lineImg, 0, 0); g.globalCompositeOperation = 'source-over';
+    g2.globalCompositeOperation = 'source-in'; g2.drawImage(D.res, 0, 0); g2.globalCompositeOperation = 'source-over';
+    c.drawImage(D.off, 0, 0); c.drawImage(D.off2, 0, 0);
+    c.restore(); return;
+  }
+  const u = p * D.colorLen;
+  for (const r of D.regions) {
+    if (u <= r.a) break;
+    if (u >= r.a + r.len) { c.drawImage(r.img, r.x, r.y); continue; }
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, r.w + 2, r.h + 2);
+    g.globalCompositeOperation = 'source-over'; g.strokeStyle = '#000'; g.translate(-r.x, -r.y);
+    polyStroke(g, r.zig, r.cum, u - r.a, r.bw); g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = 'source-in'; g.drawImage(r.img, 0, 0); g.globalCompositeOperation = 'source-over';
+    c.drawImage(D.off, 0, 0, r.w, r.h, r.x, r.y, r.w, r.h);
+  }
+  // color-edge slivers follow the coloring brush instead of fading in everywhere at once
+  if (p >= 1) c.drawImage(D.miscImg, 0, 0);
+  else {
+    const g2 = D.off2.getContext('2d');
+    g2.setTransform(1, 0, 0, 1, 0, 0); g2.globalCompositeOperation = 'source-over'; g2.clearRect(0, 0, D.w, D.h); g2.strokeStyle = '#000';
+    for (const r of D.regions) { if (u <= r.a) break; polyStroke(g2, r.zig, r.cum, Math.min(u - r.a, r.len), r.bw * MISC_K); }
+    g2.globalCompositeOperation = 'source-in'; g2.drawImage(D.miscImg, 0, 0); g2.globalCompositeOperation = 'source-over';
+    c.drawImage(D.off2, 0, 0);
+  }
+  c.drawImage(D.lineImg, 0, 0);
+  c.restore();
+}
+
+// ---- small board icons ----------------------------------------------------------
+// chat bubble with a tail and three dots (x,y = centre)
+function bubble(x, y, w, h, flip = 1) {
+  const r = P.rect(x - w / 2, y - h / 2, w, h, h * .42);
+  const tail = P.polyline([[x + flip * w * .18, y + h / 2 - 2], [x + flip * w * .34, y + h / 2 + h * .42], [x + flip * w * .02, y + h / 2 - 2]]);
+  const dots = [-1, 0, 1].map(k => P.circle(x + k * w * .22, y, h * .07, 14));
+  return [r, tail, ...dots];
+}
+// hand-drawn check mark at (x,y), size s
+const check = (x, y, s) => P.polyline([[x - s * .5, y - s * .02], [x - s * .14, y + s * .36], [x + s * .5, y - s * .42]]);
+
+// ============ SECTION A: 23:40, the stressed owner (problem) ============
+const A0 = 0;
+const CLK = [280, A0 + 430, 150];
+const ticks = Array.from({ length: 12 }, (_, i) => {
+  const an = i / 12 * TAU, r0 = i % 3 ? CLK[2] - 20 : CLK[2] - 34;
+  return P.line(CLK[0] + Math.sin(an) * r0, CLK[1] - Math.cos(an) * r0, CLK[0] + Math.sin(an) * (CLK[2] - 8), CLK[1] - Math.cos(an) * (CLK[2] - 8));
+});
+path({ paths: [P.circle(CLK[0], CLK[1], CLK[2]), ...ticks], color: INK, width: 10, dur: .75, fill: '#ffffff', fillIdx: [0], gap: .12 });
+const hand = (turn, len) => P.line(CLK[0], CLK[1], CLK[0] + Math.sin(turn * TAU) * len, CLK[1] - Math.cos(turn * TAU) * len);
+path({ paths: [hand(11.667 / 12, 72), hand(40 / 60, 112)], color: BLUE, width: 12, dur: .35, gap: .15 });
+text({ str: '23:40', x: 745, y: A0 + 440, size: 230, family: HEAD, color: INK, dur: .9, ltr: true, gap: .15 });
+path({ paths: svg('M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z', 930, A0 + 262, 4.0), color: ORANGE, width: 8, dur: .45, fill: '#ffe6a8', fillIdx: [0], gap: .2 });
+const lnA = charLine({ slug: CH_A, x: 540, y: A0 + 640, hgt: 980, drawDur: 3.3, gap: .15 });
+path({ paths: [...bubble(885, A0 + 665, 190, 104, -1), ...bubble(200, A0 + 690, 170, 94, 1), ...bubble(170, A0 + 845, 140, 80, 1)],
+  color: BLUE, width: 7, dur: .75, fill: '#d9e6ff', fillIdx: [0, 5, 10], gap: .2 });
+charColor(lnA, { colorDur: 3.2 });
+const A_END = cur;
+pan(PG);
+
+// ============ SECTION B: "מה אם..." + "?" -> the same owner, calm (turn) ============
+const B0 = PG;
+const B_START = cur;
+text({ str: 'מה אם...', x: 650, y: B0 + 440, size: 170, family: HEAD, color: BLUE, dur: 1.1, gap: .2 });
+text({ str: '?', x: 210, y: B0 + 420, size: 420, family: HEAD, color: ORANGE, dur: .7, gap: .2 });
+// the arrow leaves from where the pen just finished (under the "?")
+path({ paths: [P.catmull([[205, B0 + 650], [215, B0 + 735], [285, B0 + 780]]), P.polyline([[242, B0 + 778], [285, B0 + 780], [268, B0 + 740]])], color: INK, width: 9, dur: .4, gap: .2 });
+const lnB = charLine({ slug: CH_B, x: 420, y: B0 + 640, hgt: 960, drawDur: 2.8, gap: .2 });
+charColor(lnB, { colorDur: 2.8, gap: .2 });
+path({ paths: [P.circle(840, B0 + 1150, 92)], color: ORANGE, width: 9, dur: .45, fill: '#ffe6cc', fillIdx: [0], gap: .1 });
+path({ paths: svg('M14 2 L4 14 H11 L9 22 21 9 H13Z', 840, B0 + 1150, 5.6), color: INK, width: 8, dur: .55, gap: .8 });
+const B_END = cur;
+pan(2 * PG);
+
+// ============ SECTION C: what changes (3 checks, multi-line labels) ============
+const C0 = 2 * PG;
+const C_START = cur;
+text({ str: 'עסק שעובד', x: 540, y: C0 + 470, size: 170, family: HEAD, color: INK, dur: 1.0, gap: .12 });
+path({ paths: P.line(820, C0 + 695, 250, C0 + 690), color: 'rgba(255,214,61,.75)', width: 92, dur: .4, amp: 4, cap: 'butt', gap: .1 });
+text({ str: 'גם בלילה', x: 540, y: C0 + 680, size: 170, family: HEAD, color: BLUE, dur: .8, gap: .3 });
+const ROWS = [
+  { y: C0 + 880, str: 'עונה מהר', n: 1 },
+  { y: C0 + 1100, str: 'לא שוכח\nאף לקוח', n: 2 },
+  { y: C0 + 1400, str: 'ואתה\nהולך לישון', n: 2 },
+];
+const ROW_T = [];
+ROWS.forEach((r, i) => {
+  const ly = r.y - (r.n - 1) * 62;   // the check sits on the first line
+  const ck = path({ paths: [check(955, ly, 96)], color: GREEN, width: 16, dur: .4, gap: .12 });
+  text({ str: r.str, x: 880, y: r.y, size: 108, family: SANS, weight: 500, color: INK, align: 'right', dur: 1.2, gap: i < 2 ? .35 : .6 });
+  ROW_T.push(ck.t0);
+});
+const C_END = cur;
+pan(3 * PG);
+
+// ============ SECTION D: call to action, held on screen ============
+// Put the action you want (message / call) and the contact on the board; the narration says the action
+// but does not read the number out. Replace the placeholders below.
+const D0 = 3 * PG;
+const D_START = cur;
+text({ str: 'בוא נדבר', x: 540, y: D0 + 470, size: 158, family: HEAD, color: BLUE, dur: 1.1, gap: .2 });
+path({ paths: [P.rect(82, D0 + 295, 905, 350, 78), P.polyline([[118, D0 + 664], [958, D0 + 666], [1006, D0 + 612], [1008, D0 + 332]])],
+  color: INK, width: 10, dur: .9, gap: .2 });
+path({ paths: P.arrow(540, D0 + 715, 540, D0 + 835, { head: 30 }), color: ORANGE, width: 10, dur: .4, gap: .15 });
+path({ paths: [P.rect(115, D0 + 880, 850, 250, 125)], color: ORANGE, width: 9, dur: .7, fill: '#fff1e0', fillIdx: [0], gap: .15 });
+text({ str: 'שלח הודעה', x: 540, y: D0 + 950, size: 70, family: HEAD, color: INK, dur: .8, gap: .15 });
+text({ str: '050-000-0000', x: 540, y: D0 + 1058, size: 100, family: LATIN, weight: 700, color: BLUE, dur: 1.3, ltr: true, gap: .35 });
+text({ str: 'שם העסק', x: 540, y: D0 + 1300, size: 170, family: HEAD, color: INK, dur: 1.0, gap: .1 });
+path({ paths: P.catmull([[770, D0 + 1410], [620, D0 + 1432], [440, D0 + 1428], [300, D0 + 1404]]), color: ORANGE, width: 13, dur: .45 });
+const END_DRAW = cur;
+const DURATION = Math.round((END_DRAW + 3.4) * 30) / 30;
+
+// ---- per-action geometry caches ----------------------------------------------
+const pStart = p => p.pts[0], pEnd = p => p.closed ? p.pts[0] : p.pts[p.pts.length - 1];
+function prepPath(a) {
+  a.lens = a.paths.map(p => P.length(p));
+  a.jumps = a.paths.map((p, k) => k ? Math.hypot(pStart(p)[0] - pEnd(a.paths[k - 1])[0], pStart(p)[1] - pEnd(a.paths[k - 1])[1]) * JK : 0);
+  a.total = a.lens.reduce((s, v) => s + v, 0) + a.jumps.reduce((s, v) => s + v, 0);
+}
+// per-subpath stroke progress at act progress p (same clock the pen uses)
+function pathFracs(a, p) {
+  let u = p * a.total; return a.paths.map((_, k) => { u -= a.jumps[k]; const f = u <= 0 ? 0 : clamp(u / a.lens[k]); u -= a.lens[k]; return f; });
+}
+function prepText(c, a) {
+  a.L = T.layout(c, a.str, { x: a.x, y: a.y, size: a.size, family: a.family, weight: a.weight || 400, align: a.align || 'center' });
+  const lines = {};
+  for (const g of a.L.glyphs) {
+    const l = lines[g.line] ||= { min: 1e9, max: -1e9, top: 1e9, bot: -1e9 };
+    l.min = Math.min(l.min, g.x); l.max = Math.max(l.max, g.x + g.w); l.top = Math.min(l.top, g.y); l.bot = Math.max(l.bot, g.y + g.h);
+  }
+  // vertical band per line: split the gap between lines in half, so revealing one line never uncovers
+  // the top of the next one (pad only above the first line and below the last one)
+  const ks = Object.keys(lines).map(Number).sort((p, q) => p - q), pad = a.size * .55;
+  ks.forEach((n, i) => { const l = lines[n], pv = lines[ks[i - 1]], nx = lines[ks[i + 1]];
+    l.y0 = pv ? (pv.bot + l.top) / 2 : l.top - pad; l.y1 = nx ? (l.bot + nx.top) / 2 : l.bot + pad; });
+  a.lines = lines;
+  // writing order: line by line, right to left visually (Hebrew); `ltr` acts (time, URL) left to right
+  a.order = [...a.L.glyphs].sort((p, q) => p.line - q.line || (a.ltr ? p.x - q.x : q.x - p.x));
+  a.wts = a.order.map(g => g.ch === ' ' ? g.w * .9 : g.w); a.total = a.wts.reduce((s, v) => s + v, 0);
+}
+function textState(a, p) {
+  let u = p * a.total, k = 0;
+  while (k < a.order.length - 1 && u > a.wts[k]) { u -= a.wts[k]; k++; }
+  const g = a.order[k], f = clamp(u / a.wts[k]);
+  return { g, line: g.line, sx: a.ltr ? g.x + g.w * f : g.x + g.w * (1 - f) };
+}
+function pathPen(a, p) {
+  let u = p * a.total; const n = a.paths.length;
+  for (let k = 0; k < n; k++) {
+    if (k && u < a.jumps[k]) { // pen glides to the next sub-path
+      const e = pEnd(a.paths[k - 1]), b = pStart(a.paths[k]), q = smoothstep(0, 1, u / a.jumps[k]);
+      return [lerp(e[0], b[0], q), lerp(e[1], b[1], q)];
+    }
+    if (k) u -= a.jumps[k];
+    if (u <= a.lens[k] || k === n - 1) { const q = P.at(a.paths[k], clamp(u / a.lens[k])); return [q.x, q.y]; }
+    u -= a.lens[k];
+  }
+}
+function penOf(a, t) {
+  const p = prog(t, a.t0, a.t1);
+  if (a.kind === 'path') return pathPen(a, p);
+  if (a.kind === 'cline' || a.kind === 'ccolor') return charPen(a, p);
+  const s = textState(a, p), h = a.size;
+  return [s.sx, s.g.cy + Math.sin(t * 31) * h * .17 + Math.sin(t * 11.3) * h * .07];
+}
+
+// ---- drawing actions ---------------------------------------------------------
+function drawAct(c, a, t) {
+  if (t < a.t0) return;
+  if (a.kind === 'cline' || a.kind === 'ccolor') return drawChar(c, a, t);
+  const p = prog(t, a.t0, a.t1);
+  if (a.kind === 'path') {
+    const fr = pathFracs(a, p);
+    if (a.fill) for (const i of a.fillIdx) {
+      // the fill sweeps around with the pen (pie wedge from the shape's centre to the traced outline)
+      const f = fr[i]; if (f <= 0) continue;
+      c.save();
+      if (f < 1) {
+        const pts = a.paths[i].pts, cx = pts.reduce((s, v) => s + v[0], 0) / pts.length, cy = pts.reduce((s, v) => s + v[1], 0) / pts.length;
+        c.beginPath(); c.moveTo(cx, cy); for (const [x, y] of P.trim(a.paths[i], 0, f).pts) c.lineTo(x, y); c.closePath(); c.clip();
+      }
+      P.fill(c, a.paths[i], a.fill); c.restore();
+    }
+    for (let k = 0; k < a.paths.length; k++) {
+      const f = fr[k]; if (f <= 0) continue;
+      P.stroke(c, f >= 1 ? a.paths[k] : P.trim(a.paths[k], 0, f), { color: a.color, width: a.width, cap: a.cap || 'round' });
+    }
+    return;
+  }
+  c.save(); c.beginPath();
+  const s = p >= 1 ? null : textState(a, p), pad = a.size * .55;
+  for (const li in a.lines) {
+    const l = a.lines[li], n = +li;
+    if (s && n > s.line) continue;
+    if (s && n === s.line && a.ltr) { c.rect(l.min - pad, l.y0, s.sx - l.min + pad, l.y1 - l.y0); continue; }
+    const x0 = s && n === s.line ? s.sx : l.min - pad;
+    c.rect(x0, l.y0, l.max + pad - x0, l.y1 - l.y0);
+  }
+  c.clip();
+  T.draw(c, a.L, () => ({}), { color: a.color });
+  c.restore();
+}
+
+// ---- the hand ----------------------------------------------------------------
+// Photo-real hand made with an image model (magenta key -> RGBA, see assets/hand/pack_hand.py).
+// The image is anchored at the marker tip (WB_HAND_META.tip) so the tip rides on the pen point.
+const HAND_S = .74;
+let handImg = null;
+function drawHand(c, x, y, lift, ang) {
+  if (!handImg) return;
+  const M = WB_HAND_META, s = HAND_S * (1 + lift * .05);
+  const put = () => { c.rotate(ang); c.scale(s, s); c.drawImage(handImg, -M.tip[0], -M.tip[1]); };
+  // soft contact shadow: grows and drifts as the hand lifts off the board
+  c.save(); c.translate(x + 18 + lift * 46, y + 26 + lift * 56);
+  c.filter = `brightness(0) blur(${(9 + lift * 10) * MF.S}px)`; c.globalAlpha = .2 - lift * .06; put(); c.restore();
+  c.save(); c.translate(x, y); put(); c.restore();
+}
+function handAt(t) {
+  const cy = camY(t), off = [1500, cy + 2300];
+  let prev = null, next = null;
+  for (const a of ACTS) {
+    if (t >= a.t0 && t <= a.t1) return { p: penOf(a, t), lift: 0 };
+    if (a.t1 < t) prev = a; else if (!next) next = a;
+  }
+  const from = prev ? penOf(prev, prev.t1) : off, to = next ? penOf(next, next.t0) : off;
+  const ta = prev ? prev.t1 : 0, tb = next ? next.t0 : ta + 1.2;
+  const q = clamp(invLerp(ta, tb, t));
+  if (!prev || !next || tb - ta > .9) {
+    // leave the board (pans, start, end), then come back
+    if (!next) return { p: [lerp(from[0], off[0], smoothstep(0, 1, q)), lerp(from[1], off[1], smoothstep(0, 1, q))], lift: 1 };
+    if (!prev) return { p: [lerp(off[0], to[0], smoothstep(0, 1, q)), lerp(off[1], to[1], smoothstep(0, 1, q))], lift: 1 - smoothstep(.85, 1, q) };
+    const out = q < .5, e = smoothstep(0, 1, out ? q * 2 : q * 2 - 1);
+    const p = out ? [lerp(from[0], off[0], e), lerp(from[1], off[1], e)] : [lerp(off[0], to[0], e), lerp(off[1], to[1], e)];
+    return { p, lift: 1 };
+  }
+  const e = smoothstep(0, 1, q);
+  return { p: [lerp(from[0], to[0], e), lerp(from[1], to[1], e) - Math.sin(q * Math.PI) * 30], lift: Math.sin(q * Math.PI) };
+}
+
+// timing table for planning the VO (read by the QA helper; harmless in render)
+window.__wbTimes = { A: [0, A_END], B: [B_START, B_END], C: [C_START, C_END], D: [D_START, END_DRAW], rows: ROW_T, pans: PANS, dur: DURATION,
+  acts: ACTS.map(a => [a.kind, a.str || a.D?.w || '', +a.t0.toFixed(2), +a.t1.toFixed(2)]) };
+// QA: pen point in screen coords + ?nohand=1 to render the board alone (sync checker dev/wb-sync.mjs)
+window.__wbPen = t => { const h = handAt(t); return [h.p[0], h.p[1] - camY(t), h.lift]; };
+const NOHAND = /[?&]nohand=1/.test(location.search);
+
+// ---- board -------------------------------------------------------------------
+let board;
+film({
+  title: 'whiteboard synced template', size: [W, H], fps: 30, dur: DURATION, bg: '#f7f6f2',
+  fonts: ['Gveret Levin', 'Playpen Sans Hebrew', 'Rubik'],
+  audio: { music: .35, sfx: .8, reverb: .12 },
+  holds: [[END_DRAW + 1.2, DURATION]],
+  async setup() {
+    ACTS.forEach(a => a.kind === 'path' && prepPath(a));
+    for (const a of ACTS) if (a.D) await prepChar(a);
+    handImg = new Image(); handImg.src = WB_HAND; await handImg.decode();
+    board = layer(c => {
+      c.fillStyle = '#f7f6f2'; c.fillRect(0, 0, W, H);
+      const r = rng(5);
+      for (let i = 0; i < 9000; i++) { c.fillStyle = `rgba(80,80,90,${r() * .045})`; c.fillRect(r() * W, r() * H, 1.6, 1.6); }
+      const g = c.createRadialGradient(W / 2, H / 2, H * .3, W / 2, H / 2, H * .75);
+      g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(60,55,40,.10)'); c.fillStyle = g; c.fillRect(0, 0, W, H);
+    });
+  },
+  draw(c, t) {
+    drawLayer(c, board);
+    for (const a of ACTS) if (a.kind === 'text' && !a.L) prepText(c, a);
+    const cy = camY(t);
+    c.save(); c.translate(0, -cy);
+    for (const a of ACTS) drawAct(c, a, t);
+    const h = handAt(t);
+    const ang = (h.p[0] - 540) / 1080 * .14 + wiggle(t, .6, .025, 9);
+    if (!NOHAND) drawHand(c, h.p[0], h.p[1], h.lift, ang);
+    c.restore();
+  },
+  score(A) {
+    // SFX only (synthesized, free): marker scratch along every act + whoosh on each pan.
+    // Music + narration are mixed in post (mix-vo.mjs). No end chime.
+    const r = rng(21);
+    for (const a of ACTS) {
+      for (let k = a.t0; k < a.t1; k += .075 + r() * .03)
+        A.noise(k, .05 + r() * .03, { gain: .03 + r() * .025, type: 'bandpass', f: 2600 + r() * 1800, q: 1.4, out: A.sfx });
+    }
+    for (const [a] of PANS) A.whoosh(a + .2, .7, .18);
+  },
+});
+</script>
+</body>
+</html>

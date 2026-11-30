@@ -101,7 +101,8 @@ references/              prompts for generating a new hand and new characters wi
 studio/
   render.mjs             film → MP4 / contact sheet / frames / QA report
   mix-vo.mjs             narration placement, ducking and loudness
-  films/                 starter-en, Hebrew demo, Hebrew narrated demo, draw-then-color characters
+  films/                 whiteboard-synced (recommended, v2 engine), starter-en, Hebrew demo, narrated demo, draw-then-color characters
+  dev/                   wb-sync.mjs: automatic check that ink only appears under the hand
   films/lib/             the hand, handwriting fonts, packed characters
   assets/                pack_hand.py · pack_color_char.py · pack_codex_asset.py + source images
   engine/                Canvas 2D / WebGL / WebAudio engine

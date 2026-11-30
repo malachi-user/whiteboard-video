@@ -126,7 +126,8 @@ references/              פרומפטים ליצירת יד חדשה ודמוי�
 studio/
   render.mjs             film → MP4 / contact sheet / frames / QA report
   mix-vo.mjs             מיקום קריינות, הנמכת מוזיקה ואיזון עוצמה
-  films/                 דוגמה באנגלית, דמו בעברית, דמו בעברית עם קריינות, דמויות בקו ואז בצבע
+  films/                 whiteboard-synced (התבנית המומלצת, מנוע v2), דוגמה באנגלית, דמו בעברית, דמו עם קריינות, דמויות בקו ואז בצבע
+  dev/                   wb-sync.mjs: בדיקה אוטומטית שהדיו מופיע רק מתחת ליד
   films/lib/             היד, גופני כתב יד, דמויות ארוזות
   assets/                pack_hand.py · pack_color_char.py · pack_codex_asset.py + תמונות מקור
   engine/                מנוע Canvas 2D / WebGL / WebAudio
